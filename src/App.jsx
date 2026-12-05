@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 
 const STORAGE_KEY = 'basketball-subs-state'
@@ -57,6 +57,7 @@ function App() {
   const [playerName, setPlayerName] = useState('')
   const [benchSort, setBenchSort] = useState('desc')
   const [courtSort, setCourtSort] = useState('desc')
+  const [incomingPlayerId, setIncomingPlayerId] = useState(null)
 
 
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) }, [state])
@@ -93,6 +94,32 @@ function App() {
     setState((current) => ({ ...current, players: current.players.map((player) => player.id === id ? { ...player, name: nextName } : player) }))
   }
 
+  function requestSubOn(id) {
+    if (onCourtPlayers.length >= MAX_ON_COURT) {
+      setState((current) => current)
+      setIncomingPlayerId(id)
+    } else {
+      setPlayerOnCourt(id, true)
+    }
+  }
+
+  function swapPlayer(outgoingId) {
+    setState((current) => {
+      const incoming = current.players.find((player) => player.id === incomingPlayerId)
+      const outgoing = current.players.find((player) => player.id === outgoingId)
+      if (!incoming || incoming.onCourt || !outgoing?.onCourt) return current
+      return {
+        ...current,
+        players: current.players.map((player) => {
+          if (player.id === incoming.id) return { ...player, onCourt: true }
+          if (player.id === outgoing.id) return { ...player, onCourt: false }
+          return player
+        }),
+      }
+    })
+    setIncomingPlayerId(null)
+  }
+
   function setPlayerOnCourt(id, onCourt) {
     setState((current) => {
       const count = current.players.filter((player) => player.onCourt).length
@@ -103,6 +130,7 @@ function App() {
 
 
   function resetGame() {
+    setIncomingPlayerId(null)
     setState((current) => ({ ...current, gameSeconds: 0, isRunning: false, players: current.players.map((player) => ({ ...player, totalSeconds: 0, onCourt: false })) }))
   }
 
@@ -125,9 +153,9 @@ function App() {
           </div>
           {benchPlayers.length === 0 && <p className="empty-state">No players on the bench.</p>}
           <ul className="player-list" aria-label="Bench players">
-            {benchPlayers.map((player) => <PlayerCard key={player.id} player={player} disabled={onCourtPlayers.length >= MAX_ON_COURT} onToggle={() => setPlayerOnCourt(player.id, true)} onRename={updatePlayerName} onRemove={(id) => setState((current) => ({ ...current, players: current.players.filter((item) => item.id !== id) }))} />)}
+            {benchPlayers.map((player) => <PlayerCard key={player.id} player={player} onToggle={() => requestSubOn(player.id)} onRename={updatePlayerName} onRemove={(id) => setState((current) => ({ ...current, players: current.players.filter((item) => item.id !== id) }))} />)}
           </ul>
-          {onCourtPlayers.length >= MAX_ON_COURT && <p className="helper-text">Court full — sub a player off before adding another.</p>}
+          {onCourtPlayers.length >= MAX_ON_COURT && <p className="helper-text">Court full — tap Sub on to choose a player to swap off.</p>}
         </section>
         <section className="panel" aria-labelledby="court-heading">
           <div className="panel-heading">
@@ -140,7 +168,37 @@ function App() {
           </ul>
         </section>
       </section>
+      {incomingPlayerId && <SwapDialog
+        incoming={state.players.find((player) => player.id === incomingPlayerId)}
+        candidates={sortPlayers(onCourtPlayers, 'desc').slice(0, 2)}
+        onSelect={swapPlayer}
+        onClose={() => setIncomingPlayerId(null)}
+      />}
     </main>
+  )
+}
+
+function SwapDialog({ incoming, candidates, onSelect, onClose }) {
+  const dialogRef = useRef(null)
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal()
+      else dialog.setAttribute('open', '')
+    }
+  }, [])
+  return (
+    <dialog className="swap-dialog" ref={dialogRef} aria-labelledby="swap-title" aria-describedby="swap-description" onCancel={onClose}>
+      <p className="eyebrow">COURT FULL</p>
+      <h2 id="swap-title">Sub on {incoming?.name}</h2>
+      <p id="swap-description">Choose a player to swap off. These two have the most total court time.</p>
+      <div className="swap-options">
+        {candidates.map((player) => <button key={player.id} type="button" className="swap-option" aria-label={`Swap off ${player.name}`} onClick={() => onSelect(player.id)}>
+          <span>{player.name}</span><strong>{formatTime(player.totalSeconds)}</strong><span>Swap off</span>
+        </button>)}
+      </div>
+      <button className="secondary-button" type="button" onClick={onClose}>Cancel</button>
+    </dialog>
   )
 }
 

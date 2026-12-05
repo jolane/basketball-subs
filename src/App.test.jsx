@@ -42,7 +42,7 @@ describe('Basketball subs tracker', () => {
     expect(within(bench).getByTestId('time-Cal')).toHaveTextContent('01:00')
   })
 
-  it('keeps exactly five court slots and disables Sub on until a slot is free', () => {
+  it('keeps exactly five slots and offers the top two players when full', () => {
     localStorage.setItem('basketball-subs-state', JSON.stringify({
       players: Array.from({ length: 6 }, (_, index) => ({
         id: String(index), name: `Player ${index}`, totalSeconds: index * 10, onCourt: index < 5,
@@ -51,7 +51,13 @@ describe('Basketball subs tracker', () => {
     render(<App />)
     const court = screen.getByRole('list', { name: 'Court players' })
     expect(within(court).getAllByRole('listitem')).toHaveLength(5)
-    expect(screen.getByRole('button', { name: 'Sub Player 5 on' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sub Player 5 on' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Sub Player 5 on' }))
+    const chooser = screen.getByRole('dialog', { name: 'Sub on Player 5' })
+    const choices = within(chooser).getAllByRole('button', { name: /Swap off/ })
+    expect(choices.map((button) => button.getAttribute('aria-label'))).toEqual(['Swap off Player 4', 'Swap off Player 3'])
+    fireEvent.click(within(chooser).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Sub Player 0 off' }))
     expect(screen.getByRole('button', { name: 'Sub Player 5 on' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Sub Player 5 on' }))
@@ -59,6 +65,37 @@ describe('Basketball subs tracker', () => {
     expect(within(court).getByTestId('time-Player 5')).toHaveTextContent('00:50')
     const stored = JSON.parse(localStorage.getItem('basketball-subs-state'))
     expect(stored.players.filter((player) => player.onCourt)).toHaveLength(5)
+  })
+
+  it.each([false, true])('swaps atomically and preserves timing with running=%s', (running) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(100000)
+    localStorage.setItem('basketball-subs-state', JSON.stringify({
+      players: Array.from({ length: 6 }, (_, index) => ({
+        id: String(index), name: `Player ${index}`, totalSeconds: index * 10, onCourt: index < 5,
+      })), gameSeconds: 60, isRunning: false,
+    }))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /sort court ascending/i }))
+    if (running) fireEvent.click(screen.getByRole('button', { name: /start game/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sub Player 5 on' }))
+    const chooser = screen.getByRole('dialog')
+    expect(within(chooser).getAllByRole('button', { name: /Swap off/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Swap off Player 4', 'Swap off Player 3'])
+    act(() => vi.advanceTimersByTime(3000))
+    fireEvent.click(within(chooser).getByRole('button', { name: 'Swap off Player 4' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByTestId('on-court-Player 5')).toBeInTheDocument()
+    expect(screen.getByTestId('bench-Player 4')).toBeInTheDocument()
+    act(() => vi.advanceTimersByTime(2000))
+    expect(screen.getByTestId('time-Player 5')).toHaveTextContent(running ? '00:52' : '00:50')
+    expect(screen.getByTestId('time-Player 4')).toHaveTextContent(running ? '00:43' : '00:40')
+    const stored = JSON.parse(localStorage.getItem('basketball-subs-state'))
+    expect(stored.players.filter((player) => player.onCourt)).toHaveLength(5)
+    expect(stored.isRunning).toBe(running)
+    cleanup()
+    render(<App />)
+    expect(screen.getByTestId('on-court-Player 5')).toBeInTheDocument()
+    expect(screen.getByTestId('bench-Player 4')).toBeInTheDocument()
   })
 
   it('catches up game and player times after suspended callbacks, including on stop', () => {
